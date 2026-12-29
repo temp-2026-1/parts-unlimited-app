@@ -2,7 +2,7 @@
 """Parts Unlimited — интерактивное веб-приложение (stdlib Python + SQLite).
 
 Запуск:
-    python3 server.py --host 0.0.0.0 --port 8080 --db data/orders.db
+    python3 server.py --host 0.0.0.0 --port 18080 --db data/orders.db
 
 Страницы:
     GET  /                — интерактивная форма расчёта заказа + история
@@ -238,7 +238,7 @@ def main():
     global DB_PATH
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--port", type=int, default=18080)
     parser.add_argument("--db", default="orders.db")
     args = parser.parse_args()
     DB_PATH = args.db

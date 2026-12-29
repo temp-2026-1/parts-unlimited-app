@@ -101,7 +101,7 @@ jobs:
           [Service]
           Type=simple
           WorkingDirectory=$APP_DIR
-          ExecStart=/usr/bin/env python3 $APP_DIR/app/server.py --host 0.0.0.0 --port 8080 --db $APP_DIR/data/orders.db
+          ExecStart=/usr/bin/env python3 $APP_DIR/app/server.py --host 0.0.0.0 --port 18080 --db $APP_DIR/data/orders.db
           Restart=always
           RestartSec=3
 
@@ -115,29 +115,40 @@ jobs:
             echo "systemd --user unavailable; fallback to nohup"
             pkill -f 'parts-unlimited/app/server.py' || true
             sleep 1
-            setsid nohup python3 "$APP_DIR/app/server.py" --host 0.0.0.0 --port 8080 --db "$APP_DIR/data/orders.db" >"$APP_DIR/data/server.log" 2>&1 < /dev/null &
+            setsid nohup python3 "$APP_DIR/app/server.py" --host 0.0.0.0 --port 18080 --db "$APP_DIR/data/orders.db" >"$APP_DIR/data/server.log" 2>&1 < /dev/null &
             echo $! > "$APP_DIR/data/server.pid"
             sleep 2
           fi
           for i in $(seq 1 10); do
-            if curl -fsS http://127.0.0.1:8080/healthz; then break; fi
+            if curl -fsS http://127.0.0.1:18080/healthz; then break; fi
             sleep 1
           done
       - name: Smoke test API
         run: |
-          OUT=$(curl -fsS -X POST http://127.0.0.1:8080/api/orders -H 'Content-Type: application/json' -d '{"customer":"CI smoke test","prices":[100,200],"discount":10}')
+          OUT=$(curl -fsS -X POST http://127.0.0.1:18080/api/orders -H 'Content-Type: application/json' -d '{"customer":"CI smoke test","prices":[100,200],"discount":10}')
           echo "$OUT"
           echo "$OUT" | grep -q '270.0'
-          curl -fsS http://127.0.0.1:8080/ | grep -q 'Parts Unlimited'
+          curl -fsS http://127.0.0.1:18080/ | grep -q 'Parts Unlimited'
       - name: Public endpoint info
         run: |
           PUBLIC_IP4=$(curl -4 -s --max-time 5 https://ifconfig.me || true)
           PUBLIC_IP6=$(curl -6 -s --max-time 5 https://ifconfig.me || true)
-          echo "Public IPv4: http://${PUBLIC_IP4}:8080/"
-          echo "Public IPv6: http://[${PUBLIC_IP6}]:8080/"
-          (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep 8080 || true
+          echo "Public IPv4: http://${PUBLIC_IP4}:18080/"
+          echo "Public IPv6: http://[${PUBLIC_IP6}]:18080/"
+          (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep 18080 || true
           echo "Self-check via public IPv4:"
-          curl -sS --max-time 5 -w " http=%{http_code}\n" "http://${PUBLIC_IP4}:8080/healthz" || echo "self-check failed"
-          for p in 80 443 2222 8080; do
-            timeout 3 bash -c "</dev/tcp/${PUBLIC_IP4}/${p}" 2>/dev/null && echo "port ${p}: open" || echo "port ${p}: closed/filtered"
-          done
+          curl -sS --max-time 5 -w " http=%{http_code}\n" "http://${PUBLIC_IP4}:18080/healthz" || echo "self-check failed"
+
+  public-check:
+    name: Public check (external runner)
+    needs: deploy-server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check public endpoint from GitHub-hosted runner
+        run: |
+          URL="http://217.144.184.107:18080"
+          curl -fsS --max-time 15 "$URL/healthz"
+          curl -fsS --max-time 15 "$URL/" | grep -q "Parts Unlimited"
+          curl -fsS --max-time 15 -X POST "$URL/api/orders" \
+            -H 'Content-Type: application/json' \
+            -d '{"customer":"public check","prices":[50,25],"discount":10}'
