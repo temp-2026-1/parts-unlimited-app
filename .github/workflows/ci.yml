@@ -3,7 +3,6 @@ name: CI/CD
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -37,13 +36,18 @@ jobs:
         with:
           name: drop
           path: dist/
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: app/
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist/site
 
   deploy:
-    name: Deploy
+    name: Deploy (GitHub Pages)
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -64,3 +68,67 @@ jobs:
             echo "waiting for Pages... ($i)"; sleep 5
           done
           echo "Deployment verification failed" >&2; exit 1
+
+  deploy-server:
+    name: Deploy (self-hosted server)
+    needs: build
+    runs-on: [self-hosted, lab-runner]
+    environment:
+      name: production-server
+    steps:
+      - name: Download app artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: deploy-tmp
+      - name: Deploy files on server
+        run: |
+          APP_DIR="$HOME/apps/parts-unlimited"
+          mkdir -p "$APP_DIR/app" "$APP_DIR/data"
+          cp -r deploy-tmp/* "$APP_DIR/app/"
+          python3 --version
+      - name: Configure and restart service
+        run: |
+          APP_DIR="$HOME/apps/parts-unlimited"
+          UNIT_DIR="$HOME/.config/systemd/user"
+          mkdir -p "$UNIT_DIR"
+          cat > "$UNIT_DIR/parts-unlimited.service" <<EOF
+          [Unit]
+          Description=Parts Unlimited web app
+          After=network.target
+
+          [Service]
+          Type=simple
+          WorkingDirectory=$APP_DIR
+          ExecStart=/usr/bin/env python3 $APP_DIR/app/server.py --host 0.0.0.0 --port 8080 --db $APP_DIR/data/orders.db
+          Restart=always
+          RestartSec=3
+
+          [Install]
+          WantedBy=default.target
+          EOF
+          if systemctl --user daemon-reload 2>/dev/null && systemctl --user restart parts-unlimited.service 2>/dev/null; then
+            systemctl --user enable parts-unlimited.service 2>/dev/null || true
+            echo "Started via systemd --user"
+          else
+            echo "systemd --user unavailable; fallback to nohup"
+            pkill -f 'parts-unlimited/app/server.py' || true
+            sleep 1
+            setsid nohup python3 "$APP_DIR/app/server.py" --host 0.0.0.0 --port 8080 --db "$APP_DIR/data/orders.db" >"$APP_DIR/data/server.log" 2>&1 < /dev/null &
+            echo $! > "$APP_DIR/data/server.pid"
+            sleep 2
+          fi
+          for i in $(seq 1 10); do
+            if curl -fsS http://127.0.0.1:8080/healthz; then break; fi
+            sleep 1
+          done
+      - name: Smoke test API
+        run: |
+          OUT=$(curl -fsS -X POST http://127.0.0.1:8080/api/orders -H 'Content-Type: application/json' -d '{"customer":"CI smoke test","prices":[100,200],"discount":10}')
+          echo "$OUT"
+          echo "$OUT" | grep -q '270.0'
+          curl -fsS http://127.0.0.1:8080/ | grep -q 'Parts Unlimited'
+      - name: Public endpoint info
+        run: |
+          PUBLIC_IP=$(curl -s --max-time 5 https://ifconfig.me || true)
+          echo "Public URL: http://${PUBLIC_IP}:8080/"
