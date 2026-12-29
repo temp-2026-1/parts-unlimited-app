@@ -13,6 +13,7 @@
 import argparse
 import html
 import json
+import socket
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -21,6 +22,26 @@ from urllib.parse import parse_qs
 
 DB_PATH = "orders.db"
 DB_LOCK = threading.Lock()
+
+
+class DualStackServer(ThreadingHTTPServer):
+    """HTTP-сервер, принимающий и IPv4, и IPv6 (dual-stack)."""
+
+    address_family = socket.AF_INET6
+    allow_reuse_address = True
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
+def make_server(host, port):
+    if host in ("0.0.0.0", "::"):
+        try:
+            return DualStackServer(("::", port), Handler)
+        except OSError:
+            pass
+    return ThreadingHTTPServer((host, port), Handler)
 
 
 def db_connect():
@@ -222,9 +243,8 @@ def main():
     args = parser.parse_args()
     DB_PATH = args.db
     init_db()
-    ThreadingHTTPServer.allow_reuse_address = True
-    srv = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"Parts Unlimited listening on http://{args.host}:{args.port} (db={args.db})", flush=True)
+    srv = make_server(args.host, args.port)
+    print(f"Parts Unlimited listening on {srv.server_address} (db={args.db})", flush=True)
     srv.serve_forever()
 
 
