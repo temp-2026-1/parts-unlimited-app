@@ -1,4 +1,4 @@
-name: CI
+name: CI/CD
 
 on:
   push:
@@ -6,8 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,13 +24,38 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run tests
         run: pytest -v
-      - name: Package artifact
-        run: |
-          mkdir -p dist
-          python3 -c "from src.calculator import order_total; print(order_total([100, 200], 10))" > dist/result.txt
-          cp -r src dist/
-      - name: Upload artifact
+      - name: Build site and package
+        run: python3 scripts/build_site.py
+      - name: Publish artifact
         uses: actions/upload-artifact@v4
         with:
           name: drop
           path: dist/
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: drop
+          path: drop
+      - name: Inspect artifact
+        run: |
+          ls -R drop
+          test -f drop/site/index.html
+          test -f drop/app.zip
+      - name: Deploy and smoke test site
+        run: |
+          cd drop/site
+          python3 -m http.server 8000 >/tmp/http.log 2>&1 &
+          SERVER_PID=$!
+          sleep 1
+          curl -fsS http://127.0.0.1:8000/index.html -o /tmp/deployed.html
+          kill $SERVER_PID
+          grep -q "Parts Unlimited" /tmp/deployed.html
+          echo "Deployment OK: site responds at http://127.0.0.1:8000 (smoke test passed)"
