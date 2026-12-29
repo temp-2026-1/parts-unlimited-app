@@ -136,3 +136,8 @@ jobs:
           echo "Public IPv4: http://${PUBLIC_IP4}:8080/"
           echo "Public IPv6: http://[${PUBLIC_IP6}]:8080/"
           (ss -ltn 2>/dev/null || netstat -ltn 2>/dev/null) | grep 8080 || true
+          echo "Self-check via public IPv4:"
+          curl -sS --max-time 5 -w " http=%{http_code}\n" "http://${PUBLIC_IP4}:8080/healthz" || echo "self-check failed"
+          for p in 80 443 2222 8080; do
+            timeout 3 bash -c "</dev/tcp/${PUBLIC_IP4}/${p}" 2>/dev/null && echo "port ${p}: open" || echo "port ${p}: closed/filtered"
+          done
