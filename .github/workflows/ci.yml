@@ -8,6 +8,12 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -31,31 +37,30 @@ jobs:
         with:
           name: drop
           path: dist/
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
 
   deploy:
     name: Deploy
     needs: build
     runs-on: ubuntu-latest
     environment:
-      name: production
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Download artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: drop
-          path: drop
-      - name: Inspect artifact
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Smoke test deployed site
         run: |
-          ls -R drop
-          test -f drop/site/index.html
-          test -f drop/app.zip
-      - name: Deploy and smoke test site
-        run: |
-          cd drop/site
-          python3 -m http.server 8000 >/tmp/http.log 2>&1 &
-          SERVER_PID=$!
-          sleep 1
-          curl -fsS http://127.0.0.1:8000/index.html -o /tmp/deployed.html
-          kill $SERVER_PID
-          grep -q "Parts Unlimited" /tmp/deployed.html
-          echo "Deployment OK: site responds at http://127.0.0.1:8000 (smoke test passed)"
+          URL="${{ steps.deployment.outputs.page_url }}"
+          echo "Deployed URL: $URL"
+          for i in $(seq 1 12); do
+            if curl -fsS "$URL" -o /tmp/deployed.html; then
+              grep -q "Parts Unlimited" /tmp/deployed.html && echo "Deployment OK: site responds at $URL" && exit 0
+            fi
+            echo "waiting for Pages... ($i)"; sleep 5
+          done
+          echo "Deployment verification failed" >&2; exit 1
