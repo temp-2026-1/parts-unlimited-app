@@ -108,11 +108,16 @@ jobs:
           [Install]
           WantedBy=default.target
           EOF
-          if systemctl --user daemon-reload 2>/dev/null && systemctl --user restart parts-unlimited.service 2>/dev/null; then
-            systemctl --user enable parts-unlimited.service 2>/dev/null || true
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+          echo "HOME=$HOME UID=$(id -u) USER=$(id -un) XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+          loginctl show-user "$(id -un)" -p Linger 2>&1 || true
+          ls -ld "$XDG_RUNTIME_DIR" 2>&1 || true
+          if [ -S "$XDG_RUNTIME_DIR/bus" ] && systemctl --user daemon-reload && systemctl --user enable parts-unlimited.service && systemctl --user restart parts-unlimited.service; then
             echo "Started via systemd --user"
+            systemctl --user status parts-unlimited.service --no-pager || true
           else
-            echo "systemd --user unavailable; fallback to nohup"
+            echo "systemd --user unavailable (нужен: sudo loginctl enable-linger $(id -un))"
             pkill -f 'parts-unlimited/app/server.py' || true
             sleep 1
             setsid nohup python3 "$APP_DIR/app/server.py" --host 0.0.0.0 --port 18080 --db "$APP_DIR/data/orders.db" >"$APP_DIR/data/server.log" 2>&1 < /dev/null &
