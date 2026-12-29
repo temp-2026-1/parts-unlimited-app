@@ -11,4 +11,4 @@ def order_total(prices, discount=0):
 
 
 if __name__ == "__main__":
-    print("Order total:", order_total([100, 200], 10))
+    print("Parts Unlimited order total:", order_total([100, 200], 10))
